@@ -1,12 +1,17 @@
-import requests
+from pathlib import Path
 import csv
+from itertools import chain
 from datetime import datetime
+
+if __package__:
+    from .tweet_pages import pages
+else:
+    from tweet_pages import pages
 
 API_KEY = ""
 MAX_PAGES = 999
 tweet_id = "1916042720134471964"  # tweet id
-url = "https://api.twitterapi.io/twitter/tweet/replies"
-headers = {"X-API-Key": API_KEY}
+endpoint = "/twitter/tweet/replies"
 params = {
     "tweetId": tweet_id,
     "cursor": ""
@@ -18,14 +23,6 @@ output_file = f"results/replies_{tweet_id}_{timestamp}.csv"
 
 def strip_new_line(text):
     return text.replace('\n', ' ').replace('\r', ' ').strip() if text else ''
-
-
-def send_request():
-    response = requests.get(url, headers=headers, params=params)
-    if response.status_code != 200:
-        raise Exception("Request failed:", response.status_code, response.text)
-
-    return response.json()
 
 
 def write_to_file(writer, replies):
@@ -45,31 +42,19 @@ def main():
     print("==========================")
 
     all_replies = 0
-    page = 0
+    batches = pages(endpoint, params, API_KEY, MAX_PAGES)
+    first = next(batches, None)
+    if not first:
+        print("No replies found.")
+        return
 
+    Path(output_file).parent.mkdir(parents=True, exist_ok=True)
     with open(output_file, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=["id", "url", "content", "author", "created_at"])
         writer.writeheader()
-
-        while page < MAX_PAGES:
-            data = send_request()
-            replies = data.get("tweets", [])
-            if not replies:
-                print("No replies found, finishing...")
-                break
-
-            print(f'Received {len(replies)} replies on page {page}')
+        for replies in chain([first], batches):
+            write_to_file(writer, replies)
             all_replies += len(replies)
-
-            write_to_file(writer=writer, replies=replies)
-
-            next_cursor = data.get("next_cursor")
-            if not next_cursor:
-                print("No next page, finishing...")
-                break
-
-            params["cursor"] = next_cursor
-            page += 1
 
     print(f"Saved {all_replies} replies to {output_file}")
 
