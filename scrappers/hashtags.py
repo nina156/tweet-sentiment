@@ -1,7 +1,13 @@
-import requests
-import csv
-from datetime import datetime
 import re
+from pathlib import Path
+import csv
+from itertools import chain
+from datetime import datetime
+
+if __package__:
+    from .tweet_pages import pages
+else:
+    from tweet_pages import pages
 
 # === CONFIGURATION ===
 API_KEY = ""  # <-- tu trzeba dodać klucz apo
@@ -10,8 +16,7 @@ query_phrase = "#Trzaskowski2025"  # dla hasztagow #{hashtag}, dla użytkownikó
 query_type = "Latest"  # "Latest" albo "Top"
 since = "2025-04-28_00:00:00_UTC"  # start (YYYY-MM-DD_HH:MM:SS_UTC)
 until = "2025-05-05_00:00:00_UTC"  # end (YYYY-MM-DD_HH:MM:SS_UTC)
-url = "https://api.twitterapi.io/twitter/tweet/advanced_search"
-headers = {"X-API-Key": API_KEY}
+endpoint = "/twitter/tweet/advanced_search"
 
 # Construct query
 query = f"{query_phrase} since:{since} until:{until}"
@@ -29,14 +34,6 @@ output_file = f"results/tweets_{safe_query}_{timestamp}.csv"
 
 def strip_new_line(text):
     return text.replace('\n', ' ').replace('\r', ' ').strip() if text else ''
-
-
-def send_request():
-    response = requests.get(url, headers=headers, params=params)
-    if response.status_code != 200:
-        raise Exception("Request failed:", response.status_code, response.text)
-
-    return response.json()
 
 
 def write_to_file(writer, tweets):
@@ -59,31 +56,19 @@ def main():
     print("==========================")
 
     all_tweets = 0
-    page = 0
+    batches = pages(endpoint, params, API_KEY, MAX_PAGES)
+    first = next(batches, None)
+    if not first:
+        print("No tweets found.")
+        return
 
+    Path(output_file).parent.mkdir(parents=True, exist_ok=True)
     with open(output_file, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=["id", "url", "content", "author", "created_at"])
         writer.writeheader()
-
-        while page < MAX_PAGES:
-            data = send_request()
-            tweets = data.get("tweets", [])
-            if not tweets:
-                print("No tweets found, finishing...")
-                break
-
-            print(f'Received {len(tweets)} tweets on page {page}')
+        for tweets in chain([first], batches):
+            write_to_file(writer, tweets)
             all_tweets += len(tweets)
-
-            write_to_file(writer=writer, tweets=tweets)
-
-            next_cursor = data.get("next_cursor")
-            if not next_cursor:
-                print("No next page, finishing...")
-                break
-
-            params["cursor"] = next_cursor
-            page += 1
 
     print(f"Saved {all_tweets} tweets to {output_file}")
 
